@@ -522,18 +522,23 @@ footer{background:#05050a;padding:40px 0;text-align:center;border-top:1px solid 
 <style id="msg-display-20261223">
 /* Messenger presentation. Reserve the strip before the first block; keep window scrolling. */
 :root{--msg-inset:env(safe-area-inset-top,0px);--msg-strip:calc(68px + var(--msg-inset))}
-html{scroll-padding-top:var(--msg-strip)}
-body{padding-top:var(--msg-strip)!important}
+html{scroll-padding-top:var(--msg-strip);max-width:100%;overflow-x:clip}
+@media(min-width:769px) and (min-height:520px){html:has(.site-header){scroll-padding-top:calc(var(--msg-strip) + 76px)}}
+body{padding-top:var(--msg-strip)!important;max-width:100%;overflow-x:clip}
 body .site-header{top:var(--msg-strip)}
+@media(max-width:768px),(max-height:519px){body .site-header{position:relative!important;top:0!important}}
 body .btn:is(.btn-wa,.btn-tg,.btn-max){
- box-sizing:border-box!important;min-height:50px;color:#fff!important;
+ box-sizing:border-box!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;
+ min-height:50px;color:#fff!important;
  font:700 16px/1.26 system-ui,-apple-system,"Segoe UI",sans-serif!important;
  text-transform:none!important;letter-spacing:normal!important;text-align:center!important;text-wrap:balance;
  white-space:normal!important;word-break:normal;overflow-wrap:normal;gap:7px!important;
  padding:13px 17px!important;border:1px solid rgba(255,255,255,.32)!important;
  box-shadow:0 4px 12px rgba(0,0,0,.2)!important;text-shadow:none!important;
- max-width:100%;animation:none!important;
+ max-width:100%;animation:none!important;transition:filter .15s ease!important;
 }
+body .btn .btn-icon{display:inline-flex!important;align-items:center;justify-content:center;flex:0 0 1.2em;width:1.2em;height:1.2em;min-width:1.2em;min-height:1.2em;line-height:0}
+body .btn .btn-icon svg{width:1.2em;height:1.2em;display:block;overflow:visible}
 body .btn.btn-wa{background:linear-gradient(115deg,#08734e,#036047)!important}
 body .btn.btn-tg{background:linear-gradient(115deg,#0967ad,#114c96)!important}
 body .btn.btn-max[data-max-button]{background:linear-gradient(115deg,#5021d6,#7323bd)!important}
@@ -542,25 +547,28 @@ body .btn:is(.btn-wa,.btn-tg,.btn-max):hover{filter:brightness(.93)}
 body .hero-cta .btn:is(.btn-wa,.btn-tg,.btn-max),body .cta-row .btn:is(.btn-wa,.btn-tg,.btn-max){flex:1 1 232px;min-width:0!important}
 body .sticky-messengers.sticky-messengers{
  position:fixed!important;z-index:999;top:0!important;left:0!important;right:0!important;bottom:auto!important;
- box-sizing:border-box!important;width:100%!important;max-width:none!important;margin:0!important;
+ box-sizing:border-box!important;width:100%!important;max-width:100vw!important;margin:0!important;
  min-height:var(--msg-strip);padding:calc(8px + var(--msg-inset)) max(10px,env(safe-area-inset-right)) 8px max(10px,env(safe-area-inset-left))!important;
- flex-direction:row;align-items:center!important;justify-content:center;gap:10px!important;
+ display:flex!important;flex-direction:row;align-items:center!important;justify-content:center;gap:10px!important;
  border:none!important;border-radius:0!important;background:#101827!important;
  box-shadow:0 3px 14px rgba(0,0,0,.18)!important;animation:none!important;transform:none!important;
 }
+body .contacts-locked .sticky-messengers.sticky-messengers,body.contacts-locked .sticky-messengers.sticky-messengers{display:none!important}
 body .sticky-messengers.sticky-messengers .btn:is(.btn-wa,.btn-tg,.btn-max){
  width:clamp(0px,30vw,245px)!important;min-width:0!important;max-width:100%!important;
  min-height:48px!important;padding:8px 10px!important;font-size:15px!important;line-height:1.2!important;
  border-radius:15px!important;transform:none!important;
 }
 body .sticky-messengers.sticky-messengers .sticky-messenger-toggle{
- order:-1;display:inline-flex;align-items:center;justify-content:center;gap:9px;
+ order:-1;display:inline-flex;align-items:center;justify-content:center;gap:8px;
  margin:0!important;height:auto!important;min-height:46px!important;width:auto!important;
- padding:10px 24px!important;border-radius:16px!important;text-transform:none!important;letter-spacing:normal!important;
+ padding:10px 20px!important;border-radius:16px!important;text-transform:none!important;letter-spacing:normal!important;
  font:700 16px/1.25 system-ui,-apple-system,"Segoe UI",sans-serif!important;
  background:#4935ac!important;color:white!important;border:1px solid #9487ff!important;
  box-shadow:none!important;animation:none!important;transform:none!important;cursor:pointer;
 }
+body .sticky-messenger-toggle .msg-toggle-icons{display:inline-flex;align-items:center;gap:4px;line-height:0}
+body .sticky-messenger-toggle .msg-toggle-icons svg,body .sticky-messenger-toggle .msg-toggle-icons img{width:18px;height:18px;border-radius:50%;display:block;flex:0 0 18px;object-fit:contain}
 body .sticky-messenger-toggle::after{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}
 body .is-open .sticky-messenger-toggle::after{transform:translateY(2px) rotate(225deg)}
 body .sticky-messengers .sticky-messenger-options{position:absolute;top:100%;left:50%;right:auto;transform:translateX(-50%)!important;visibility:hidden}
@@ -571,22 +579,28 @@ body .sticky-messengers.sticky-messengers.is-open{
 body .sticky-messengers.sticky-messengers.is-open .btn:is(.btn-wa,.btn-tg,.btn-max){
  width:min(320px,90vw)!important;max-width:100%!important;flex-shrink:0;
 }
+body .contact-list li{padding:5px 0}
+body .contact-list a:is(#contactWa,#contactTg,#contactMax,#contactPhone,#contactEmail){
+ display:inline-flex;align-items:center;min-height:44px;padding:6px 8px;margin:-4px 0;border-radius:8px;cursor:pointer;
+}
+body .contact-list a:is(#contactWa,#contactTg,#contactMax,#contactPhone,#contactEmail):focus-visible{
+ outline:2px solid #fff;outline-offset:2px;
+}
 @media(max-width:768px){
  body .sticky-messengers.sticky-messengers{gap:8px!important}
  body .sticky-messengers.sticky-messengers .btn:is(.btn-wa,.btn-tg,.btn-max){
-  width:min(46%,246px)!important;flex:1 1 0;max-width:246px!important;padding:6px 4px!important;
-  min-height:50px!important;font-size:clamp(14px,3.72vw,16px)!important;line-height:1.18!important;gap:5px!important;
+  width:min(47%,246px)!important;flex:1 1 0;max-width:246px!important;padding:6px 6px!important;
+  min-height:50px!important;font-size:clamp(13.5px,3.6vw,16px)!important;line-height:1.16!important;gap:5px!important;
  }
  body .sticky-messengers.sticky-messengers.is-open .btn:is(.btn-wa,.btn-tg,.btn-max){
-  max-width:100%!important;flex:0 0 auto;min-height:46px!important;font-size:15px!important;
+  max-width:100%!important;flex:0 0 auto;min-height:46px!important;font-size:15px!important;padding:8px 14px!important;gap:7px!important;
  }
  body .hero-cta .btn:is(.btn-wa,.btn-tg,.btn-max),body .cta-row .btn:is(.btn-wa,.btn-tg,.btn-max),body .cta-buttons .btn:is(.btn-wa,.btn-tg,.btn-max){
   width:100%!important;flex:1 1 100%;min-width:0!important;padding:13px 9px!important;
  }
 }
-
 @media(max-width:357px){
- body .sticky-messengers.sticky-messengers:not(.is-open)>.btn:is(.btn-wa,.btn-tg){padding-inline:16px!important}
+ body .sticky-messengers.sticky-messengers:not(.is-open)>.btn:is(.btn-wa,.btn-tg){padding-inline:6px!important;gap:4px!important}
 }
 </style>
 </head>
@@ -1783,10 +1797,150 @@ ym(SITE_SETTINGS.yandexMetrikaId,"init",{clickmap:true,trackLinks:true,accurateT
 <!-- CONVERSIA_MAX_RUNTIME_END -->
 <script id="msg-label-20261223">
 document.addEventListener('DOMContentLoaded',function(){
-  document.querySelectorAll('.btn-max[data-max-button]').forEach(function(button){
-    var label=button.lastChild;
-    if(label && label.nodeType===3 && /^(?:Написать в )?MAX$/.test(label.nodeValue.trim())) label.nodeValue='Написать в Max';
+  var WA_SVG='<svg viewBox="0 0 32 32" focusable="false" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#25D366"></circle><path fill="#FFFFFF" d="M23.35 8.62A9.55 9.55 0 0 0 16.57 5.9c-5.3 0-9.6 4.3-9.6 9.61 0 1.69.44 3.34 1.28 4.8L6.9 25.1l4.92-1.29a9.56 9.56 0 0 0 4.75 1.21h.01c5.3 0 9.61-4.31 9.61-9.61a9.54 9.54 0 0 0-2.84-6.79Zm-6.78 14.77h-.01a7.93 7.93 0 0 1-4.03-1.1l-.29-.17-2.92.77.78-2.85-.19-.29a7.96 7.96 0 0 1-1.22-4.24c0-4.39 3.57-7.97 7.97-7.97 2.13 0 4.13.83 5.64 2.34a7.92 7.92 0 0 1 2.34 5.64c0 4.4-3.58 7.97-8.07 7.87Zm4.37-5.95c-.24-.12-1.43-.7-1.65-.77-.22-.08-.38-.12-.54.12-.16.24-.62.77-.75.93-.14.16-.27.18-.51.06-.24-.12-1.01-.37-1.93-1.2-.71-.64-1.2-1.43-1.34-1.67-.14-.24-.01-.37.11-.49.1-.1.24-.27.35-.4.12-.14.16-.24.24-.4.08-.15.04-.29-.02-.4-.06-.12-.54-1.3-.74-1.78-.19-.46-.39-.39-.54-.4h-.46c-.16 0-.4.06-.61.29-.22.24-.82.8-.82 1.95 0 1.15.84 2.26.95 2.42.12.16 1.64 2.5 3.96 3.5.55.24.98.39 1.32.49.56.17 1.07.15 1.47.09.44-.07 1.43-.58 1.63-1.15.2-.57.2-1.05.14-1.15-.05-.1-.21-.15-.45-.27Z"></path></svg>';
+  var TG_SVG='<svg viewBox="0 0 32 32" focusable="false" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#2AABEE"></circle><path fill="#FFFFFF" d="M24.45 9.27 22.1 22.06c-.18.91-.67 1.14-1.35.71l-3.75-2.77-1.81 1.75c-.2.2-.37.37-.76.37l.27-3.84 6.99-6.31c.31-.27-.06-.42-.47-.15l-8.65 5.44-3.73-1.17c-.81-.26-.83-.81.17-1.2l14.57-5.62c.67-.25 1.26.16 1.04 1Z"></path></svg>';
+
+  function syncLabelsAndIcons(){
+    document.querySelectorAll('.btn-max[data-max-button]').forEach(function(button){
+      var label=button.lastChild;
+      if(label && label.nodeType===3 && /^(?:Написать в )?MAX$/.test(label.nodeValue.trim())) label.nodeValue='Написать в Max';
+    });
+    document.querySelectorAll('.btn.btn-wa').forEach(function(btn){
+      if(!btn.querySelector('svg,img')){
+        btn.insertAdjacentHTML('afterbegin','<span class="btn-icon btn-icon-wa" aria-hidden="true">'+WA_SVG+'</span>');
+      }
+    });
+    document.querySelectorAll('.btn.btn-tg').forEach(function(btn){
+      if(!btn.querySelector('svg,img')){
+        btn.insertAdjacentHTML('afterbegin','<span class="btn-icon btn-icon-tg" aria-hidden="true">'+TG_SVG+'</span>');
+      }
+    });
+    document.querySelectorAll('.conversia-max-sticky-toggle').forEach(function(toggle){
+      if(toggle.querySelector('.msg-toggle-icons')) return;
+      var sticky=toggle.closest('.sticky-messengers');
+      var maxImg=sticky && sticky.querySelector('.btn-max[data-max-button] img.max-icon');
+      var wrap=document.createElement('span');
+      wrap.className='msg-toggle-icons';
+      wrap.setAttribute('aria-hidden','true');
+      wrap.innerHTML=WA_SVG+TG_SVG;
+      if(maxImg && maxImg.getAttribute('src')){
+        var mi=document.createElement('img');
+        mi.alt='';
+        mi.setAttribute('aria-hidden','true');
+        mi.src=maxImg.getAttribute('src');
+        wrap.appendChild(mi);
+      }
+      toggle.insertBefore(wrap,toggle.firstChild);
+    });
+  }
+  syncLabelsAndIcons();
+
+  document.querySelectorAll('.sticky-messengers').forEach(function(sticky){
+    new MutationObserver(syncLabelsAndIcons).observe(sticky,{childList:true});
   });
+
+  function closeOpenStickies(returnFocus){
+    document.querySelectorAll('.sticky-messengers.is-open').forEach(function(sticky){
+      var toggle=sticky.querySelector('.sticky-messenger-toggle[aria-expanded="true"]')||sticky.querySelector('.sticky-messenger-toggle');
+      if(toggle && sticky.classList.contains('is-open')){
+        toggle.click();
+        if(returnFocus){ try{ toggle.focus(); }catch(_){} }
+      } else {
+        sticky.classList.remove('is-open');
+      }
+    });
+  }
+
+  document.addEventListener('click',function(event){
+    if(!document.querySelector('.sticky-messengers.is-open')) return;
+    if(event.target && event.target.closest && event.target.closest('.sticky-messengers')) return;
+    closeOpenStickies(false);
+  });
+
+  document.addEventListener('keydown',function(event){
+    if(event.key==='Escape' && document.querySelector('.sticky-messengers.is-open')){
+      event.preventDefault();
+      closeOpenStickies(true);
+    }
+  });
+
+  var cfg=(typeof SITE_SETTINGS==='object' && SITE_SETTINGS)?SITE_SETTINGS:null;
+  if(cfg){
+    var specialist=String(cfg.psychicName||cfg.consultantName||'').trim();
+    if(specialist){
+      document.querySelectorAll('[alt*="{{NAME}}"],[title*="{{NAME}}"]').forEach(function(el){
+        if(el.hasAttribute('alt')) el.setAttribute('alt',el.getAttribute('alt').replace(/\{\{NAME\}\}/g,specialist));
+        if(el.hasAttribute('title')) el.setAttribute('title',el.getAttribute('title').replace(/\{\{NAME\}\}/g,specialist));
+      });
+    }
+    var contactTg=document.getElementById('contactTg');
+    if(contactTg && !document.getElementById('contactMax') && cfg.maxEnabled===true && typeof cfg.maxUrl==='string'){
+      var rawMax=cfg.maxUrl.trim();
+      var validMax='';
+      try{
+        var parsed=new URL(rawMax);
+        if(parsed.protocol==='https:' && (parsed.hostname==='max.ru'||parsed.hostname==='web.max.ru') && !parsed.port && !parsed.username && !parsed.password && !/[\s\\\u0000-\u001f\u007f]/.test(rawMax)){
+          validMax=rawMax;
+        }
+      }catch(_){}
+      var tgLi=contactTg.closest('li');
+      if(validMax && tgLi){
+        var ua=String((navigator && navigator.userAgent)||'');
+        var isMob=/Android|iPhone|iPad|iPod/i.test(ua)||(/Macintosh/i.test(ua) && Number((navigator && navigator.maxTouchPoints)||0)>1);
+        var targetMax=validMax;
+        if(isMob){
+          try{
+            var u2=new URL(validMax);
+            var uid=u2.hostname==='web.max.ru'?u2.searchParams.get('userId'):'';
+            if(/^\d+$/.test(uid||'')) targetMax='max://max.ru/:push?uid='+uid;
+          }catch(_){}
+        }
+        var li=document.createElement('li');
+        li.appendChild(document.createTextNode('Max: '));
+        var a=document.createElement('a');
+        a.id='contactMax';
+        a.textContent='Написать в Max';
+        var vis=window.__METRIKA_MESSENGER_VISIBLE__===true;
+        if(vis){
+          a.href=targetMax;
+          if(!(isMob && targetMax.indexOf('max://max.ru/:push?uid=')===0)){
+            a.target='_blank';
+            a.rel='noopener noreferrer';
+          }
+        } else {
+          a.setAttribute('role','button');
+          a.setAttribute('tabindex','0');
+        }
+        function openContactMax(ev){
+          ev.preventDefault();
+          ev.stopPropagation();
+          if(document.body.classList.contains('contacts-locked')) return;
+          if(window.__METRIKA_MESSENGER_VISIBLE__===true && typeof window.ym==='function' && cfg.yandexMetrikaId){
+            try{ window.ym(Number(cfg.yandexMetrikaId),'reachGoal','max_click'); }catch(_){}
+          }
+          try{
+            if(window.__siteStatsTracker && typeof window.__siteStatsTracker.track==='function'){
+              Promise.resolve(window.__siteStatsTracker.track({channel:'max',moduleName:'direct-click',buttonLabel:'max'})).catch(function(){});
+            }
+          }catch(_){}
+          if(isMob && targetMax.indexOf('max://max.ru/:push?uid=')===0){
+            try{ window.location.href=targetMax; }catch(_){}
+          } else {
+            var w=null;
+            try{ w=window.open(targetMax,'_blank'); }catch(_){}
+            if(w){ try{ w.opener=null; }catch(_){} }
+            else { try{ window.location.href=targetMax; }catch(_){} }
+          }
+        }
+        a.addEventListener('click',openContactMax);
+        a.addEventListener('keydown',function(ev){
+          if(ev.key==='Enter'||ev.key===' ') openContactMax(ev);
+        });
+        li.appendChild(a);
+        tgLi.insertAdjacentElement('afterend',li);
+      }
+    }
+  }
 },{once:true});
 </script>
 </body>
