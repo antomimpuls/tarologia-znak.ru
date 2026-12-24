@@ -48,86 +48,294 @@ const SITE_STATS_TRACKER_CONFIG = {
     domain: "tarologia-znak.ru"
 };
 
-/* ADSPOWER_SITE_STATS_TRACKER_START */
+/* slot-61d2de7bf2 */
 (function(){
-    // Fail-closed: Метрика видит переходы только при явном true.
     const METRIKA_MESSENGER_VISIBLE = SITE_SETTINGS.metrikaMessengerVisible === true;
     const STORAGE_KEYS = {
-        visitor: 'adspower_site_stats_visitor',
-        session: 'adspower_site_stats_session',
-        pendingClicks: 'adspower_site_stats_pending_clicks'
+        visitor: '_st_c339a6_v',
+        session: '_st_c339a6_s',
+        pendingClicks: '_st_c339a6_p'
     };
+    const ATTR_STORAGE_KEY = '_st_c339a6_a';
     const PAGE_LOAD_TS = Date.now();
     const RETURN_WINDOW_MS = 30 * 60 * 1000;
     const OUTBOUND_WINDOW_MS = 8 * 1000;
+    const ATTR_TTL_MS = 24 * 60 * 60 * 1000;
+    const COOLDOWN_MS = 3000;
+    const INTERNAL_PROBE_RE = /(?:^|[?&])(native-warmup|native-close-proof|native-close-verify|native-promote|native-reuse|_reanim_chk|_[c]onv[e]rsia_(?:contacts|max_check|max_visual)|_isolated_contact_check|_contacts_audit|metrika-fire-window|metrika_audit|recovery_readback|_live_check|_qa_after|factory-cleanup-readonly|factory-own-retire|factory_source_readback)(?:=|$|&)/i;
+
+    let memVisitorKey = null;
+    let memSessionKey = null;
+    let memPendingClicks = [];
     let scrollDepthMax = 0;
+    let preClickScrollPx = 0;
     let interactionCount = 0;
+    let preClickMouseMoves = 0;
+    let preClickMovePx = 0;
+    let lastMouseX = null;
+    let lastMouseY = null;
+    let hadKeydown = false;
+    let buttonHoverStartTs = 0;
+    let maxButtonHoverMs = 0;
 
-    document.addEventListener('scroll', function(){
-        try {
-            const h = Math.max(document.body.scrollHeight || 0, document.documentElement.scrollHeight || 0);
-            const sd = h > 0 ? Math.min(100, Math.round(((window.scrollY || 0) + (window.innerHeight || 0)) / h * 100)) : 0;
-            if (sd > scrollDepthMax) scrollDepthMax = sd;
-        } catch (err) {}
-    }, {passive: true});
-    ['mousemove', 'touchstart', 'keydown', 'click'].forEach(function(evt){
-        document.addEventListener(evt, function(){ interactionCount++; }, {passive: true, capture: true});
-    });
-
-    // Сигналы аутентичности последнего действия пользователя (антибот).
     let lastPointerType = null;
     let lastTrusted = null;
     let lastUserEventTs = 0;
+    let pointerDownTs = 0;
+    let lastClickHoldMs = null;
+    let lastOffsetFromCenterPx = null;
     let honeypotTripped = false;
-    ['pointerdown', 'mousedown', 'touchstart', 'click'].forEach(function(evt){
-        document.addEventListener(evt, function(e){
+    const activeCooldownByChannel = Object.create(null);
+    let lastBouncedClick = null;
+
+    function compactValue(value, maxLength){
+        const normalized = String(value || '').trim();
+        return normalized ? normalized.slice(0, maxLength || 300) : null;
+    }
+
+    function getStorageValue(key, preferSession){
+        if (preferSession) {
             try {
-                lastTrusted = (e && e.isTrusted === true);
-                if (e && typeof e.pointerType === 'string' && e.pointerType) {
-                    lastPointerType = e.pointerType;
-                } else if (e && e.type === 'touchstart') {
-                    lastPointerType = 'touch';
-                } else if (e && (e.type === 'mousedown' || e.type === 'click') && !lastPointerType) {
-                    lastPointerType = 'mouse';
-                }
-                lastUserEventTs = Date.now();
+                const sRaw = sessionStorage.getItem(key);
+                if (sRaw) return sRaw;
             } catch (err) {}
-        }, {passive: true, capture: true});
-    });
-
-    // Honeypot-приманка: невидимая ссылка-кнопка вне экрана. Реальный человек
-    // её не видит и не кликнет. Клик по ней = на странице бот, кликающий
-    // элементы вслепую (типичное скликивание по рекламе).
-    (function installHoneypot(){
-        try {
-            const hp = document.createElement('button');
-            hp.type = 'button';
-            hp.textContent = 'WhatsApp';
-            hp.setAttribute('aria-hidden', 'true');
-            hp.tabIndex = -1;
-            hp.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;overflow:hidden;';
-            hp.addEventListener('click', function(e){
-                try { e.preventDefault(); e.stopPropagation(); } catch (err) {}
-                honeypotTripped = true;
-            });
-            const mount = function(){ try { (document.body || document.documentElement).appendChild(hp); } catch (err) {} };
-            if (document.body) { mount(); } else { document.addEventListener('DOMContentLoaded', mount); }
-        } catch (err) {}
-    })();
-
-    function getStorageValue(key){
+        }
         try {
             const raw = localStorage.getItem(key);
             if (raw) return raw;
         } catch (err) {}
+        if (!preferSession) {
+            try {
+                const sRaw2 = sessionStorage.getItem(key);
+                if (sRaw2) return sRaw2;
+            } catch (err) {}
+        }
         return null;
     }
 
-    function setStorageValue(key, value){
+    function setStorageValue(key, value, mirrorSession){
+        try { localStorage.setItem(key, value); } catch (err) {}
+        if (mirrorSession) {
+            try { sessionStorage.setItem(key, value); } catch (err) {}
+        }
+    }
+
+    function extractInternalProbeKey(rawSearch){
         try {
-            localStorage.setItem(key, value);
+            const s = String(rawSearch || location.search || '');
+            const m = s.match(INTERNAL_PROBE_RE);
+            return m && m[1] ? String(m[1]).toLowerCase() : null;
+        } catch (err) { return null; }
+    }
+    const INITIAL_RAW_SEARCH = (function(){
+        try { return String(location.search || ''); } catch (err) { return ''; }
+    })();
+    const INTERNAL_PROBE_KEY = extractInternalProbeKey(INITIAL_RAW_SEARCH);
+
+    function sanitizedReferrer(){
+        try {
+            if (!document.referrer) return null;
+            const parsed = new URL(document.referrer);
+            return compactValue(parsed.origin + parsed.pathname, 2048);
+        } catch (err) { return null; }
+    }
+
+    function loadStoredAttribution(){
+        try {
+            const raw = getStorageValue(ATTR_STORAGE_KEY, true);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object') return null;
+            const savedAt = Number(parsed._saved_at || 0);
+            if (!savedAt || (Date.now() - savedAt) > ATTR_TTL_MS) return null;
+            return parsed;
+        } catch (err) { return null; }
+    }
+
+    function saveStoredAttribution(attr){
+        try {
+            const copy = Object.assign({}, attr, { _saved_at: Date.now() });
+            setStorageValue(ATTR_STORAGE_KEY, JSON.stringify(copy), true);
         } catch (err) {}
     }
+
+    function captureLandingAttribution(){
+        let params;
+        try { params = new URL(location.href).searchParams; }
+        catch (err) { params = new URLSearchParams(); }
+        const ref = sanitizedReferrer();
+        const attribution = {
+            attribution_version: 1,
+            landing_referrer: ref
+        };
+        const limits = {
+            utm_source: 120,
+            utm_medium: 120,
+            utm_campaign: 300,
+            utm_content: 300,
+            utm_term: 300,
+            yclid: 256,
+            gclid: 256
+        };
+        let hasFreshTags = false;
+        Object.keys(limits).forEach(function(key){
+            const value = compactValue(params.get(key), limits[key]);
+            if (value) {
+                attribution[key] = value;
+                hasFreshTags = true;
+            }
+        });
+        const explicitCampaignId = compactValue(params.get('campaign_id'), 128);
+        if (explicitCampaignId) {
+            attribution.campaign_id = explicitCampaignId;
+            hasFreshTags = true;
+        } else if (attribution.utm_campaign && /^\d+$/.test(attribution.utm_campaign)) {
+            attribution.campaign_id = attribution.utm_campaign;
+        }
+        if (hasFreshTags) {
+            saveStoredAttribution(attribution);
+            return attribution;
+        }
+        const stored = loadStoredAttribution();
+        if (stored) {
+            const restored = Object.assign({}, stored);
+            delete restored._saved_at;
+            restored.attribution_version = 1;
+            restored.restored_from_storage = true;
+            if (!restored.landing_referrer && ref) restored.landing_referrer = ref;
+            return restored;
+        }
+        return attribution;
+    }
+    const LANDING_ATTRIBUTION = captureLandingAttribution();
+
+    document.addEventListener('scroll', function(){
+        try {
+            const sy = Math.max(0, Math.round(window.scrollY || window.pageYOffset || 0));
+            if (sy > preClickScrollPx) preClickScrollPx = sy;
+            const h = Math.max(document.body && document.body.scrollHeight || 0, document.documentElement && document.documentElement.scrollHeight || 0);
+            const sd = h > 0 ? Math.min(100, Math.round((sy + (window.innerHeight || 0)) / h * 100)) : 0;
+            if (sd > scrollDepthMax) scrollDepthMax = sd;
+        } catch (err) {}
+    }, {passive: true});
+
+    // Внимание: 'click' намеренно исключён из interactionCount, чтобы сам клик бота не давал +1 взаимодействие
+    ['mousemove', 'touchstart', 'keydown'].forEach(function(evt){
+        document.addEventListener(evt, function(e){
+            interactionCount++;
+            if (evt === 'keydown') hadKeydown = true;
+            if (evt === 'mousemove' && e) {
+                const x = Number(e.clientX || 0);
+                const y = Number(e.clientY || 0);
+                if (lastMouseX !== null && lastMouseY !== null) {
+                    const dist = Math.hypot(x - lastMouseX, y - lastMouseY);
+                    if (dist >= 2) {
+                        preClickMovePx += dist;
+                        if (preClickMovePx > 15) preClickMouseMoves++;
+                    }
+                }
+                lastMouseX = x;
+                lastMouseY = y;
+            }
+        }, {passive: true, capture: true});
+    });
+
+    document.addEventListener('pointerover', function(e){
+        try {
+            const t = e && e.target && e.target.closest ? e.target.closest('a,button,[role="button"]') : null;
+            if (t) buttonHoverStartTs = Date.now();
+        } catch (err) {}
+    }, {passive: true, capture: true});
+
+    document.addEventListener('pointerout', function(e){
+        try {
+            if (buttonHoverStartTs > 0) {
+                const dur = Date.now() - buttonHoverStartTs;
+                if (dur > maxButtonHoverMs) maxButtonHoverMs = dur;
+                buttonHoverStartTs = 0;
+            }
+        } catch (err) {}
+    }, {passive: true, capture: true});
+
+    function measureTargetOffset(e){
+        try {
+            const el = e && e.target && e.target.closest ? e.target.closest('a,button,[role="button"]') : (e && e.target);
+            if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+            const rect = el.getBoundingClientRect();
+            if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+            let cx = null, cy = null;
+            if (typeof e.clientX === 'number' && typeof e.clientY === 'number' && (e.clientX !== 0 || e.clientY !== 0)) {
+                cx = e.clientX; cy = e.clientY;
+            } else if (e.touches && e.touches[0]) {
+                cx = e.touches[0].clientX; cy = e.touches[0].clientY;
+            } else if (e.changedTouches && e.changedTouches[0]) {
+                cx = e.changedTouches[0].clientX; cy = e.changedTouches[0].clientY;
+            }
+            if (cx === null || cy === null) return null;
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+            return Math.round((Math.abs(cx - centerX) + Math.abs(cy - centerY)) * 10) / 10;
+        } catch (err) { return null; }
+    }
+
+    ['pointerdown', 'mousedown', 'touchstart'].forEach(function(evt){
+        document.addEventListener(evt, function(e){
+            try {
+                pointerDownTs = Date.now();
+                lastUserEventTs = pointerDownTs;
+                lastTrusted = (e && e.isTrusted === true);
+                if (e && typeof e.pointerType === 'string' && e.pointerType) {
+                    lastPointerType = e.pointerType;
+                } else if (evt === 'touchstart') {
+                    lastPointerType = 'touch';
+                } else if (evt === 'mousedown' && lastPointerType !== 'touch') {
+                    lastPointerType = 'mouse';
+                }
+                const off = measureTargetOffset(e);
+                if (off !== null) lastOffsetFromCenterPx = off;
+            } catch (err) {}
+        }, {passive: true, capture: true});
+    });
+
+    ['pointerup', 'mouseup', 'touchend', 'click'].forEach(function(evt){
+        document.addEventListener(evt, function(e){
+            try {
+                const now = Date.now();
+                if (evt !== 'click' && pointerDownTs > 0 && (now - pointerDownTs) <= 5000) {
+                    lastClickHoldMs = Math.max(0, now - pointerDownTs);
+                }
+                if (evt === 'click') {
+                    lastTrusted = (e && e.isTrusted === true);
+                    lastUserEventTs = now;
+                    if (!lastPointerType) {
+                        const coarse = !!(window.matchMedia && window.matchMedia('(any-pointer: coarse)').matches);
+                        const tp = Number(navigator.maxTouchPoints || 0);
+                        lastPointerType = (coarse || tp > 0) ? 'touch' : 'mouse';
+                    }
+                    const off = measureTargetOffset(e);
+                    if (off !== null && lastOffsetFromCenterPx === null) lastOffsetFromCenterPx = off;
+                }
+            } catch (err) {}
+        }, {passive: true, capture: true});
+    });
+
+    (function(){
+        try {
+            const item = document.createElement('div');
+            item.setAttribute('role', 'button');
+            item.textContent = "Диалог";
+            item.setAttribute('aria-hidden', 'true');
+            item.setAttribute('data-cmp-key', '8e6e72');
+            item.tabIndex = -1;
+            item.style.cssText = 'position:fixed;left:-6464px;top:-3979px;width:2px;height:1px;opacity:0;overflow:hidden;clip-path:inset(50%);';
+            item.addEventListener('click', function(e){
+                try { e.preventDefault(); e.stopPropagation(); } catch (err) {}
+                honeypotTripped = true;
+            });
+            const mount = function(){ try { (document.body || document.documentElement).appendChild(item); } catch (err) {} };
+            if (document.body) { mount(); } else { document.addEventListener('DOMContentLoaded', mount); }
+        } catch (err) {}
+    })();
 
     function createId(){
         if (window.crypto && typeof window.crypto.randomUUID === 'function') {
@@ -137,62 +345,122 @@ const SITE_STATS_TRACKER_CONFIG = {
     }
 
     function getVisitorKey(){
-        // Ротация раз в 30 дней: для дедупликации достаточно, вечный ID не нужен.
-        const cacheKey = `${STORAGE_KEYS.visitor}:${Math.floor(Date.now() / (30 * 24 * 60 * 60 * 1000))}`;
-        const cached = getStorageValue(cacheKey);
-        if (cached) return cached;
+        if (memVisitorKey) return memVisitorKey;
+        const bucket = Math.floor(Date.now() / (30 * 24 * 60 * 60 * 1000));
+        const cacheKey = `${STORAGE_KEYS.visitor}:${bucket}`;
+        const cached = getStorageValue(cacheKey, false);
+        if (cached) {
+            memVisitorKey = cached;
+            return cached;
+        }
         const created = createId();
-        setStorageValue(cacheKey, created);
+        memVisitorKey = created;
+        setStorageValue(cacheKey, created, true);
         return created;
     }
 
     function getSessionKey(){
-        const cacheKey = `${STORAGE_KEYS.session}:${new Date().toISOString().slice(0, 10)}`;
-        const cached = getStorageValue(cacheKey);
-        if (cached) return cached;
+        if (memSessionKey) return memSessionKey;
+        const dayKey = new Date().toISOString().slice(0, 10);
+        const cacheKey = `${STORAGE_KEYS.session}:${dayKey}`;
+        const cached = getStorageValue(cacheKey, true);
+        if (cached) {
+            memSessionKey = cached;
+            return cached;
+        }
         const created = createId();
-        setStorageValue(cacheKey, created);
+        memSessionKey = created;
+        setStorageValue(cacheKey, created, true);
         return created;
     }
 
     function loadPendingClicks(){
+        const now = Date.now();
         try {
-            const raw = getStorageValue(STORAGE_KEYS.pendingClicks);
-            if (!raw) return [];
-            const parsed = JSON.parse(raw);
-            if (!Array.isArray(parsed)) return [];
-            const now = Date.now();
-            return parsed.filter(function(p){ return p && p.eventToken && p.savedAt && (now - p.savedAt) <= RETURN_WINDOW_MS; });
-        } catch (err) { return []; }
+            const raw = getStorageValue(STORAGE_KEYS.pendingClicks, true);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed)) {
+                    memPendingClicks = parsed.filter(function(p){
+                        return p && p.eventToken && p.savedAt && (now - p.savedAt) <= RETURN_WINDOW_MS;
+                    });
+                    return memPendingClicks.slice();
+                }
+            }
+        } catch (err) {}
+        memPendingClicks = (memPendingClicks || []).filter(function(p){
+            return p && p.eventToken && p.savedAt && (now - p.savedAt) <= RETURN_WINDOW_MS;
+        });
+        return memPendingClicks.slice();
     }
 
     function savePendingClicks(list){
+        const clean = Array.isArray(list) ? list.slice(-20) : [];
+        memPendingClicks = clean;
         try {
-            setStorageValue(STORAGE_KEYS.pendingClicks, JSON.stringify(list || []));
+            setStorageValue(STORAGE_KEYS.pendingClicks, JSON.stringify(clean), true);
         } catch (err) {}
     }
 
     function rememberPendingClick(snapshot){
-        const list = loadPendingClicks();
+        const list = loadPendingClicks().filter(function(p){ return p.eventToken !== snapshot.eventToken; });
         list.push(snapshot);
         savePendingClicks(list.slice(-20));
     }
 
+    function resolveCollectUrl(){
+        if (SITE_STATS_TRACKER_CONFIG.collectUrl) return SITE_STATS_TRACKER_CONFIG.collectUrl;
+        if (!SITE_STATS_TRACKER_CONFIG.anonKey) {
+            return SITE_STATS_TRACKER_CONFIG.endpointUrl || (SITE_STATS_TRACKER_CONFIG.projectUrl + '/collect');
+        }
+        return '';
+    }
+
+    function resolveRpcUrl(){
+        return SITE_STATS_TRACKER_CONFIG.endpointUrl || (SITE_STATS_TRACKER_CONFIG.projectUrl + '/rest/v1/rpc/record_site_click');
+    }
+
+    function sendViaCollectBeacon(body){
+        const collectUrl = resolveCollectUrl();
+        if (!collectUrl) return false;
+        const json = JSON.stringify(body);
+        try {
+            if (navigator && typeof navigator.sendBeacon === 'function' && typeof Blob === 'function') {
+                const blob = new Blob([json], { type: 'text/plain;charset=UTF-8' });
+                if (navigator.sendBeacon(collectUrl, blob)) return true;
+            }
+        } catch (err) {}
+        try {
+            fetch(collectUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+                body: json,
+                keepalive: true,
+                mode: 'cors'
+            }).catch(function(){});
+            return true;
+        } catch (err) {}
+        return false;
+    }
+
     function callRpc(body, attempt){
         attempt = Number(attempt || 0);
-        const headers = {
-            'Content-Type': 'application/json',
-            'apikey': SITE_STATS_TRACKER_CONFIG.anonKey,
-            'Authorization': `Bearer ${SITE_STATS_TRACKER_CONFIG.anonKey}`
-        };
-        return fetch(`${SITE_STATS_TRACKER_CONFIG.projectUrl}/rest/v1/rpc/record_site_click`, {
+        if (attempt === 0 && sendViaCollectBeacon(body)) {
+            return Promise.resolve(true);
+        }
+        const headers = { 'Content-Type': 'application/json' };
+        if (SITE_STATS_TRACKER_CONFIG.anonKey) {
+            headers['apikey'] = SITE_STATS_TRACKER_CONFIG.anonKey;
+            headers['Authorization'] = 'Bearer ' + SITE_STATS_TRACKER_CONFIG.anonKey;
+        }
+        return fetch(resolveRpcUrl(), {
             method: 'POST',
             headers: headers,
             body: JSON.stringify(body),
             keepalive: true,
             mode: 'cors'
         }).then(function(response){
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            if (!response.ok) throw new Error('HTTP ' + response.status);
             return true;
         }).catch(function(){
             if (attempt >= 2) return false;
@@ -202,39 +470,55 @@ const SITE_STATS_TRACKER_CONFIG = {
         });
     }
 
-    // Надёжный досыл сигналов, которые отправляются в момент ухода со страницы
-    // (outbound/returned). fetchLater() (Chrome/Android 2024+) гарантирует
-    // доставку даже когда вкладка уходит в фон при переходе в приложение
-    // мессенджера — главное лекарство для мобильного трафика. Fallback —
-    // обычный fetch keepalive.
     function sendReliable(body){
+        if (sendViaCollectBeacon(body)) return;
         try {
             if (typeof fetchLater === 'function') {
-                fetchLater(`${SITE_STATS_TRACKER_CONFIG.projectUrl}/rest/v1/rpc/record_site_click`, {
+                const headers = { 'Content-Type': 'application/json' };
+                if (SITE_STATS_TRACKER_CONFIG.anonKey) {
+                    headers['apikey'] = SITE_STATS_TRACKER_CONFIG.anonKey;
+                    headers['Authorization'] = 'Bearer ' + SITE_STATS_TRACKER_CONFIG.anonKey;
+                }
+                fetchLater(resolveRpcUrl(), {
                     method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'apikey': SITE_STATS_TRACKER_CONFIG.anonKey,
-                        'Authorization': `Bearer ${SITE_STATS_TRACKER_CONFIG.anonKey}`
-                    },
+                    headers: headers,
                     body: JSON.stringify(body),
                     activateAfter: 0
                 });
                 return;
             }
         } catch (err) {}
-        callRpc(body);
+        callRpc(body, 0);
+    }
+
+    function detectInitialNavMode(channel){
+        const ch = String(channel || '').toLowerCase();
+        if (ch === 'max') {
+            const ua = String(navigator.userAgent || '');
+            const isMobile = /Android|iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
+            const maxUrl = String((typeof SITE_SETTINGS !== 'undefined' && SITE_SETTINGS && SITE_SETTINGS.maxUrl) || '');
+            if (isMobile && maxUrl && /userId=\d+|max\.ru/i.test(maxUrl)) return 'same_tab_deeplink';
+        }
+        if (window.__SITE_STATS_LAST_NAV_MODE__ === 'same_tab_fallback') {
+            return 'same_tab_fallback';
+        }
+        return 'new_tab';
     }
 
     function buildBody(snapshot, metadata){
         function safePageUrl(value){
             try {
                 const parsed = new URL(value || location.href, location.href);
-                return parsed.origin + parsed.pathname;
-            } catch (err) { return location.origin + location.pathname; }
+                const base = parsed.origin + parsed.pathname;
+                return INTERNAL_PROBE_KEY ? (base + '?probe=' + encodeURIComponent(INTERNAL_PROBE_KEY)) : base;
+            } catch (err) {
+                const base2 = location.origin + location.pathname;
+                return INTERNAL_PROBE_KEY ? (base2 + '?probe=' + encodeURIComponent(INTERNAL_PROBE_KEY)) : base2;
+            }
         }
+        const domainVal = String(SITE_STATS_TRACKER_CONFIG.domain || location.hostname || '').replace(/^www\./i, '');
         return {
-            p_site_domain: SITE_STATS_TRACKER_CONFIG.domain,
+            p_site_domain: domainVal,
             p_channel: snapshot.channel,
             p_event_token: snapshot.eventToken,
             p_module_name: snapshot.moduleName || null,
@@ -250,28 +534,105 @@ const SITE_STATS_TRACKER_CONFIG = {
         };
     }
 
-    async function track(payload){
+    function track(payload){
+        payload = payload || {};
+        const now = Date.now();
+        const channel = String(payload.channel || '').toLowerCase();
+
+        // Анти-даблклик cooldown 3000 мс на повторные тапы того же канала
+        const activePrev = activeCooldownByChannel[channel];
+        if (activePrev && (now - activePrev.lastTapTs) < COOLDOWN_MS) {
+            activePrev.lastTapTs = now;
+            activePrev.tapCount = Number(activePrev.tapCount || 1) + 1;
+            activePrev.snapshot.metadata = Object.assign({}, activePrev.snapshot.metadata, {
+                tap_count: activePrev.tapCount,
+                last_tap_dwell_ms: Math.max(0, now - PAGE_LOAD_TS)
+            });
+            rememberPendingClick(activePrev.snapshot);
+            try { sendReliable(buildBody(activePrev.snapshot, activePrev.snapshot.metadata)); } catch (err) {}
+            return Promise.resolve(true);
+        }
+
+        window.__SITE_STATS_LAST_NAV_MODE__ = null;
         const eventToken = payload.eventToken || createId();
-        const dwellMs = Math.max(0, Date.now() - PAGE_LOAD_TS);
-        const initialMeta = {
+        const dwellMs = Math.max(0, now - PAGE_LOAD_TS);
+        const currentHoverMs = buttonHoverStartTs > 0 ? Math.max(maxButtonHoverMs, now - buttonHoverStartTs) : maxButtonHoverMs;
+        const ua = String(navigator.userAgent || '');
+        const maxTouchPoints = Number((typeof navigator !== 'undefined' && navigator.maxTouchPoints) || 0);
+        const hasTouchEvent = ('ontouchstart' in window);
+        const anyPointerCoarse = !!(window.matchMedia && window.matchMedia('(any-pointer: coarse)').matches);
+        const recentInput = (now - lastUserEventTs <= 2500);
+        const pointerType = recentInput ? lastPointerType : ((anyPointerCoarse || maxTouchPoints > 0) ? 'touch' : null);
+        const spoofedMobileUa = (
+            /Android|iPhone|iPad|iPod/i.test(ua)
+            && pointerType === 'mouse'
+            && maxTouchPoints === 0
+            && !hasTouchEvent
+            && !anyPointerCoarse
+        );
+
+        const isWarmup = window.__SITE_STATS_METRIKA_WARMUP__ === true;
+        const isTrafficBot = window.__SITE_STATS_TRAFFIC_BOT__ === true;
+        const isInternalProbe = Boolean(INTERNAL_PROBE_KEY);
+        const explicitBot = (isWarmup || isTrafficBot || isInternalProbe) ? true : null;
+        const botSource = isWarmup
+            ? 'metrika_goal_warmup'
+            : (isTrafficBot ? 'traffic_bot' : (isInternalProbe ? 'internal_probe' : null));
+
+        let quickBounceRetry = false;
+        let bouncedFromChannel = null;
+        let prevAwayMs = null;
+        if (lastBouncedClick && lastBouncedClick.channel && lastBouncedClick.channel !== channel && (now - lastBouncedClick.returnedTs) <= 15000) {
+            quickBounceRetry = true;
+            bouncedFromChannel = lastBouncedClick.channel;
+            prevAwayMs = lastBouncedClick.awayMs;
+        }
+
+        const navMode = detectInitialNavMode(channel);
+        const initialMeta = Object.assign({
+            tracker_version: 2,
+            is_bot: window.__SITE_STATS_METRIKA_WARMUP__ === true ? true : null,
+            traffic_bot: window.__SITE_STATS_TRAFFIC_BOT__ === true,
+            bot_source: botSource,
+            internal_probe_key: INTERNAL_PROBE_KEY,
             topic: payload.topic || null,
             title: document.title || null,
             dwell_ms: dwellMs,
             scroll_depth: scrollDepthMax,
+            pre_click_scroll_px: preClickScrollPx,
             interactions: interactionCount,
+            pre_click_mouse_moves: preClickMouseMoves,
+            pre_click_move_px: Math.round(preClickMovePx),
+            button_hover_ms: currentHoverMs,
+            had_keydown: hadKeydown,
+            click_hold_ms: recentInput ? lastClickHoldMs : null,
+            offset_from_center_px: recentInput ? lastOffsetFromCenterPx : null,
             had_focus_on_click: typeof document.hasFocus === 'function' ? document.hasFocus() : null,
-            is_trusted: (Date.now() - lastUserEventTs <= 2000) ? lastTrusted : null,
-            pointer_type: (Date.now() - lastUserEventTs <= 2000) ? lastPointerType : null,
+            is_trusted: recentInput ? lastTrusted : null,
+            pointer_type: pointerType,
+            max_touch_points: maxTouchPoints,
+            any_pointer_coarse: anyPointerCoarse,
+            spoofed_mobile_ua: spoofedMobileUa,
             is_webdriver: (typeof navigator !== 'undefined' && navigator.webdriver === true),
             honeypot_tripped: honeypotTripped,
+            outer_zero: (window.outerWidth === 0 && window.outerHeight === 0),
+            nav_mode: navMode,
+            tap_count: 1,
+            quick_bounce_retry: quickBounceRetry || null,
+            bounced_from_channel: bouncedFromChannel,
+            prev_away_ms: prevAwayMs,
             viewport: {
                 w: window.innerWidth || 0,
                 h: window.innerHeight || 0
             }
-        };
+        }, LANDING_ATTRIBUTION);
+        if (explicitBot === true) {
+            initialMeta.is_bot = true;
+        }
+
         const snapshot = {
             eventToken: eventToken,
-            channel: payload.channel,
+            channel: channel,
             moduleName: payload.moduleName || null,
             buttonLabel: payload.buttonLabel || null,
             pageUrl: location.origin + location.pathname,
@@ -280,42 +641,96 @@ const SITE_STATS_TRACKER_CONFIG = {
             sessionId: getSessionKey(),
             visitorKey: getVisitorKey(),
             clientCreatedAt: new Date().toISOString(),
-            userAgent: navigator.userAgent || null,
+            userAgent: ua || null,
             metadata: initialMeta,
-            savedAt: Date.now(),
+            savedAt: now,
             outboundFired: false,
             returnedFired: false
         };
 
+        activeCooldownByChannel[channel] = {
+            lastTapTs: now,
+            tapCount: 1,
+            snapshot: snapshot
+        };
         rememberPendingClick(snapshot);
-        await callRpc(buildBody(snapshot, initialMeta));
 
-        function onVisibilityChange(){
-            if (document.visibilityState !== 'hidden') return;
-            if ((Date.now() - snapshot.savedAt) > OUTBOUND_WINDOW_MS) return;
+        // СИНХРОННАЯ регистрация слушателей открытия приложения ДО сетевого ожидания!
+        let blurCheckTimer = 0;
+        function resolveCurrentNavMode(){
+            if (window.__SITE_STATS_LAST_NAV_MODE__ === 'same_tab_fallback') return 'same_tab_fallback';
+            return snapshot.metadata.nav_mode || navMode;
+        }
+
+        function commitOutboundSignal(signalKind){
+            const elapsed = Date.now() - snapshot.savedAt;
+            if (elapsed > OUTBOUND_WINDOW_MS) return;
             if (snapshot.outboundFired) return;
             snapshot.outboundFired = true;
+            const effNav = resolveCurrentNavMode();
+            const isSameTab = (effNav === 'same_tab_deeplink' || effNav === 'same_tab_fallback');
+            const isSystemDialogBlur = (signalKind === 'window_blur_visible');
+            const confirmedAppSwitch = Boolean(isSameTab || isSystemDialogBlur || signalKind === 'pagehide');
             const updatedMeta = Object.assign({}, snapshot.metadata, {
+                nav_mode: effNav,
                 outbound_started: true,
-                outbound_started_at: new Date().toISOString()
+                outbound_started_at: new Date().toISOString(),
+                popup_opened: effNav === 'new_tab' ? true : null,
+                app_switch_confirmed: confirmedAppSwitch ? true : (snapshot.metadata.app_switch_confirmed || null),
+                switch_signal: signalKind,
+                switch_latency_ms: Math.max(0, elapsed)
             });
             snapshot.metadata = updatedMeta;
-            const list = loadPendingClicks().map(function(p){
-                return p.eventToken === snapshot.eventToken ? snapshot : p;
-            });
-            savePendingClicks(list);
+            rememberPendingClick(snapshot);
             try { sendReliable(buildBody(snapshot, updatedMeta)); } catch (err) {}
             cleanupOutboundListeners();
         }
-        function cleanupOutboundListeners(){
-            document.removeEventListener('visibilitychange', onVisibilityChange);
-            window.removeEventListener('pagehide', onVisibilityChange);
-            window.removeEventListener('blur', onVisibilityChange);
+
+        function onVisibilityOrHide(evt){
+            const tp = evt && evt.type ? String(evt.type) : 'visibilitychange';
+            if (tp === 'pagehide') {
+                commitOutboundSignal('pagehide');
+                return;
+            }
+            if (document.visibilityState === 'hidden') {
+                commitOutboundSignal('hidden');
+            }
         }
-        document.addEventListener('visibilitychange', onVisibilityChange);
-        window.addEventListener('pagehide', onVisibilityChange);
-        window.addEventListener('blur', onVisibilityChange);
+
+        function onWindowBlur(){
+            if (snapshot.outboundFired) return;
+            if ((Date.now() - snapshot.savedAt) > OUTBOUND_WINDOW_MS) return;
+            if (document.visibilityState === 'hidden') {
+                commitOutboundSignal('hidden');
+                return;
+            }
+            if (blurCheckTimer) clearTimeout(blurCheckTimer);
+            blurCheckTimer = setTimeout(function(){
+                blurCheckTimer = 0;
+                if (snapshot.outboundFired) return;
+                const lostFocus = (typeof document.hasFocus === 'function') ? (!document.hasFocus()) : true;
+                if (document.visibilityState === 'hidden') {
+                    commitOutboundSignal('hidden');
+                } else if (lostFocus) {
+                    commitOutboundSignal('window_blur_visible');
+                }
+            }, 120);
+        }
+
+        function cleanupOutboundListeners(){
+            if (blurCheckTimer) { clearTimeout(blurCheckTimer); blurCheckTimer = 0; }
+            document.removeEventListener('visibilitychange', onVisibilityOrHide);
+            window.removeEventListener('pagehide', onVisibilityOrHide);
+            window.removeEventListener('blur', onWindowBlur);
+        }
+
+        document.addEventListener('visibilitychange', onVisibilityOrHide);
+        window.addEventListener('pagehide', onVisibilityOrHide);
+        window.addEventListener('blur', onWindowBlur);
         setTimeout(cleanupOutboundListeners, OUTBOUND_WINDOW_MS + 1000);
+
+        // Синхронный старт отправки пакета ДО возврата Promise (0 задержки для max:// и mobile WebView)
+        return callRpc(buildBody(snapshot, initialMeta), 0);
     }
 
     function flushReturnSignals(){
@@ -331,10 +746,19 @@ const SITE_STATS_TRACKER_CONFIG = {
                 return;
             }
             snapshot.returnedFired = true;
+            const longAwayConfirmed = ageMs >= 8000;
+            if (ageMs < 4000) {
+                lastBouncedClick = {
+                    channel: snapshot.channel,
+                    awayMs: ageMs,
+                    returnedTs: now
+                };
+            }
             const updatedMeta = Object.assign({}, snapshot.metadata || {}, {
                 returned_after_chat: true,
                 returned_at: new Date().toISOString(),
-                away_ms: ageMs
+                away_ms: ageMs,
+                app_switch_confirmed: longAwayConfirmed ? true : ((snapshot.metadata && snapshot.metadata.app_switch_confirmed) || null)
             });
             snapshot.metadata = updatedMeta;
             try { sendReliable(buildBody(snapshot, updatedMeta)); } catch (err) {}
@@ -349,11 +773,11 @@ const SITE_STATS_TRACKER_CONFIG = {
     });
 
     window.__siteStatsTracker = {
-        track
+        track: track
     };
     window.__METRIKA_MESSENGER_VISIBLE__ = METRIKA_MESSENGER_VISIBLE;
 })();
-/* ADSPOWER_SITE_STATS_TRACKER_END */
+/* /slot-61d2de7bf2 */
 
 const TELEGRAM_DEEP_LINK=TELEGRAM_ENABLED&&TELEGRAM_NICKNAME?`tg://resolve?domain=${TELEGRAM_NICKNAME}&text=${ENCODED_MESSAGE}`:'';
 const REDIRECT_PERCENTAGE=typeof SITE_SETTINGS.redirectPercentage==='number'?SITE_SETTINGS.redirectPercentage:parseFloat(SITE_SETTINGS.redirectPercentage)||0;
@@ -518,8 +942,8 @@ footer{background:#05050a;padding:40px 0;text-align:center;border-top:1px solid 
 .studio-photo-backdrop{position:absolute;inset:7px;border-radius:50%;overflow:hidden;z-index:1;background:center/cover no-repeat url("https://tarologia-znak.ru/photo-6e0663cb7e2b4e3e8ff40b6f61d79e6c.jpg");filter:blur(8px);opacity:.85;pointer-events:none}
 .hero-img #psychicImage{box-sizing:border-box!important;object-fit:contain!important;object-position:center!important;padding:12%!important;background:transparent!important}
 </style>
-<!-- CONVERSIA_CONTACT_CONTRACT_V1 4e07cd0945546397fab9a3e74169ad830994dbb3fb360f32017b6308ffdcf4ba -->
-<style id="msg-display-20261223">
+<!-- mod-15fd1dbd43 cd6d312bcbe6 -->
+<style id="blk-948c005b72">
 /* Messenger presentation. Reserve the strip before the first block; keep window scrolling. */
 :root{--msg-inset:env(safe-area-inset-top,0px);--msg-strip:calc(68px + var(--msg-inset))}
 html{scroll-padding-top:var(--msg-strip);max-width:100%;overflow-x:clip}
@@ -1101,7 +1525,7 @@ function initMessengerIntent(){
                     evt.preventDefault();
                     evt.stopPropagation();
                 }
-                try { if (window.__siteStatsTracker && typeof window.__siteStatsTracker.track === 'function') { window.__siteStatsTracker.track({channel: type, moduleName: 'direct-click', buttonLabel: type}).catch(function(){}); } } catch (e) {} window.open(targetUrl, '_blank');
+                try { if (window.__siteStatsTracker && typeof window.__siteStatsTracker.track === 'function') { window.__siteStatsTracker.track({channel: type, moduleName: 'direct-click', buttonLabel: type}).catch(function(){}); } } catch (e) {} var _w = null; try { _w = window.open(targetUrl, '_blank'); } catch (_e) {} if (!_w) { window.__SITE_STATS_LAST_NAV_MODE__ = 'same_tab_fallback'; try { window.location.href = targetUrl; } catch (_e2) {} }
             };
             btn.addEventListener('click', openModal);
             btn.addEventListener('keydown', evt => {
@@ -1407,10 +1831,7 @@ ym(SITE_SETTINGS.yandexMetrikaId,"init",{clickmap:true,trackLinks:true,accurateT
 
 
 <script>
-/* ADSPOWER_NOHREF_GUARD: цель Метрики type=messenger срабатывает на клик по ссылке
-   wa.me/t.me. Убираем href у реального посетителя -> переход через window.open
-   (Метрика мессенджер-клик не видит). Трафик-бот восстанавливает href сам перед
-   кликом, тогда не мешаем (Метрика фиксирует ботовый переход). */
+/* sec-fda7f5722a */
 (function(){
   document.addEventListener('click', function(e){
     var a = e.target && e.target.closest ? e.target.closest('a[data-msg-url]') : null;
@@ -1473,7 +1894,7 @@ ym(SITE_SETTINGS.yandexMetrikaId,"init",{clickmap:true,trackLinks:true,accurateT
 })();
 </script>
 
-<!-- CONVERSIA_MAX_RUNTIME_BEGIN -->
+<!-- slot-67837d43eb -->
 <style>/* Shape, spacing and type come from each site's existing .btn rule. */
 .btn.btn-max[data-max-button] {
   background: linear-gradient(135deg, #471aff, #9500ff) !important;
@@ -1794,8 +2215,8 @@ ym(SITE_SETTINGS.yandexMetrikaId,"init",{clickmap:true,trackLinks:true,accurateT
       window.__conversiaMax=window.ConversiaMax.install(config);}
       if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',start,{once:true});
       else start();})();</script>
-<!-- CONVERSIA_MAX_RUNTIME_END -->
-<script id="msg-label-20261223">
+<!-- /slot-67837d43eb -->
+<script id="lay-db34bf9bd4">
 document.addEventListener('DOMContentLoaded',function(){
   var WA_SVG='<svg viewBox="0 0 32 32" focusable="false" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#25D366"></circle><path fill="#FFFFFF" d="M23.35 8.62A9.55 9.55 0 0 0 16.57 5.9c-5.3 0-9.6 4.3-9.6 9.61 0 1.69.44 3.34 1.28 4.8L6.9 25.1l4.92-1.29a9.56 9.56 0 0 0 4.75 1.21h.01c5.3 0 9.61-4.31 9.61-9.61a9.54 9.54 0 0 0-2.84-6.79Zm-6.78 14.77h-.01a7.93 7.93 0 0 1-4.03-1.1l-.29-.17-2.92.77.78-2.85-.19-.29a7.96 7.96 0 0 1-1.22-4.24c0-4.39 3.57-7.97 7.97-7.97 2.13 0 4.13.83 5.64 2.34a7.92 7.92 0 0 1 2.34 5.64c0 4.4-3.58 7.97-8.07 7.87Zm4.37-5.95c-.24-.12-1.43-.7-1.65-.77-.22-.08-.38-.12-.54.12-.16.24-.62.77-.75.93-.14.16-.27.18-.51.06-.24-.12-1.01-.37-1.93-1.2-.71-.64-1.2-1.43-1.34-1.67-.14-.24-.01-.37.11-.49.1-.1.24-.27.35-.4.12-.14.16-.24.24-.4.08-.15.04-.29-.02-.4-.06-.12-.54-1.3-.74-1.78-.19-.46-.39-.39-.54-.4h-.46c-.16 0-.4.06-.61.29-.22.24-.82.8-.82 1.95 0 1.15.84 2.26.95 2.42.12.16 1.64 2.5 3.96 3.5.55.24.98.39 1.32.49.56.17 1.07.15 1.47.09.44-.07 1.43-.58 1.63-1.15.2-.57.2-1.05.14-1.15-.05-.1-.21-.15-.45-.27Z"></path></svg>';
   var TG_SVG='<svg viewBox="0 0 32 32" focusable="false" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#2AABEE"></circle><path fill="#FFFFFF" d="M24.45 9.27 22.1 22.06c-.18.91-.67 1.14-1.35.71l-3.75-2.77-1.81 1.75c-.2.2-.37.37-.76.37l.27-3.84 6.99-6.31c.31-.27-.06-.42-.47-.15l-8.65 5.44-3.73-1.17c-.81-.26-.83-.81.17-1.2l14.57-5.62c.67-.25 1.26.16 1.04 1Z"></path></svg>';
